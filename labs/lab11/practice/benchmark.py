@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(1, str(HERE.parent))
 
-from student import LearnedIndex, SharedStore, TieredCache, TimeSeriesStore  # noqa: E402
+from student import LearnedIndex, SharedStore, TieredCache  # noqa: E402
 from monitoring import CSS, JS, line_chart, table_card  # noqa: E402  (the lab's dashboard parts)
 
 
@@ -147,54 +147,17 @@ def bench_index() -> list[list]:
     return rows
 
 
-# ===================================================================== time series
-def bench_timeseries() -> list[list]:
-    rng = random.Random(2)
-    store = TimeSeriesStore(3600)
-    temp = {f"sensor-{i:02d}": 20.0 + i / 4 for i in range(20)}
-    n = 0
-    for ts in range(0, 24 * 3600, 10):
-        for s in temp:
-            temp[s] = round(temp[s] + rng.choice((-0.1, 0.0, 0.0, 0.1)), 1)
-            store.insert(ts, s, temp[s])
-            n += 1
-    raw = store.size_bytes()
-    t0 = time.perf_counter()
-    compressed = store.compress(23 * 3600)
-    took = time.perf_counter() - t0
-    after = store.size_bytes()
-    store.query("sensor-07", 5 * 3600, 6 * 3600)
-    one_hour = store.last_chunks_scanned
-    store.insert(3 * 3600 + 5, "sensor-07", 99.9)                # late reading
-    late_ok = (3 * 3600 + 5, 99.9) in store.query("sensor-07", 3 * 3600, 4 * 3600)
-    hourly = store.downsample("sensor-07", 0, 24 * 3600, 3600)
-    dropped = store.drop_before(6 * 3600)
-    return [
-        ["rows inserted", f"{n:,}"],
-        ["size before compress", f"{raw / 1e6:.2f} MB"],
-        [f"size after compressing {compressed} chunks", f"{after / 1e6:.3f} MB  ({raw / after:.0f}x smaller)"],
-        ["compress time", f"{took:.2f} s"],
-        ["chunks scanned by a one-hour query", str(one_hour)],
-        ["late insert into a compressed chunk visible", str(late_ok)],
-        ["hourly buckets from downsample", str(len(hourly))],
-        ["chunks removed by drop_before(6 h)", str(dropped)],
-    ]
-
-
 def main() -> None:
     print("Running the cache workload ...")
     cache_rows, extra = bench_cache()
     print("Running the learned index workload ...")
     index_rows = bench_index()
-    print("Running the time-series workload ...")
-    ts_rows = bench_timeseries()
 
     for title, header, rows in (
         ("Cache, 40,000 requests on 4 servers", ["L1", "L1 hits", "L2 hits", "loader calls", "negative hits",
                                                  "stale reads"], cache_rows),
         ("Single flight", ["case", "loader calls", "wall time"], extra["flights"]),
         ("Learned index", ["keys", "eps", "segments", "B+tree leaves", "avg probes", "log2(n)", "build"], index_rows),
-        ("Time series", ["measure", "value"], ts_rows),
     ):
         print(f"\n== {title}")
         print("  " + " | ".join(header))
@@ -211,7 +174,6 @@ def main() -> None:
         chart,
         table_card("Learned index versus a B+tree with 64 keys per leaf",
                    ["keys", "eps", "segments", "B+tree leaves", "avg probes", "log2(n)", "build"], index_rows),
-        table_card("Time-series store, 20 sensors for 24 hours", ["measure", "value"], ts_rows),
     ]
     page = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

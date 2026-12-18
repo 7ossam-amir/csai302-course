@@ -1,6 +1,6 @@
 # Lab 11 home practice
 
-Implement the two-tier cache, the learned index, and the time-series store described in
+Implement the two-tier cache and the learned index described in
 `STUDENT_TASK.md`. The starter is in `student.py`; `test_student.py` contains the public
 contract checks.
 

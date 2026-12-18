@@ -76,29 +76,12 @@ class LearnedIndex:
         raise NotImplementedError
 
 
-# ============================================ Part C: a compressed time-series store
-class TimeSeriesStore:
-    def __init__(self, chunk_seconds=3600):
-        self.last_chunks_scanned = 0
-        raise NotImplementedError("Time chunks with byte-level compression")
+# ======================================================== Part C: a simple recommender
+def item_similarity(interactions, a, b) -> float:
+    """Cosine similarity of the sets of users who bought a and b."""
+    raise NotImplementedError
 
-    def insert(self, ts, series, value) -> None:
-        raise NotImplementedError
 
-    def compress(self, before_ts) -> int:
-        raise NotImplementedError
-
-    def query(self, series, start, end) -> list:
-        raise NotImplementedError
-
-    def downsample(self, series, start, end, width) -> list:
-        raise NotImplementedError
-
-    def drop_before(self, ts) -> int:
-        raise NotImplementedError
-
-    def size_bytes(self) -> int:
-        raise NotImplementedError
-
-    def chunk_info(self) -> list:
-        raise NotImplementedError
+def recommend(interactions, user, n=5) -> list:
+    """Items the user has not bought, by summed similarity, then filled with popular items."""
+    raise NotImplementedError

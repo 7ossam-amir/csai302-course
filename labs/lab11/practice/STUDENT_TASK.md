@@ -1,17 +1,15 @@
-# Practice 11 — A cached catalogue service: two-tier cache, learned index, time-series store
+# Practice 11 — A cached catalogue service: two-tier cache, learned index, recommendations
 
 ## Scenario
 
 An online shop runs several application servers. Each one keeps a small in-process cache (L1)
 in front of a shared cache server (L2, like Redis), and both sit in front of a slow catalogue
-database. Product ids are looked up through an index, and every product page view is recorded
-as a time series for the shop's dashboard. You will build the three pieces the lab showed you
-ready-made:
+database. Product ids are looked up through an index, and the product page shows "customers who
+bought this also bought" suggestions. You will build these pieces yourself:
 
 - **Part A**: the two-tier cache, correct under concurrency, invalidation, and missing keys.
 - **Part B**: an error-bounded learned index that also accepts inserts.
-- **Part C**: a time-series store with time chunks, real byte-level compression, downsampling,
-  and retention.
+- **Part C**: a simple item-to-item recommender, plus short questions about it.
 
 A provided benchmark (`benchmark.py`) runs your code on fixed workloads and writes a dashboard of
 the results, which you submit with your report.
@@ -56,16 +54,8 @@ class LearnedIndex:
     def range(self, lo, hi) -> list: ...
     def __len__(self) -> int: ...
 
-class TimeSeriesStore:
-    last_chunks_scanned: int
-    def __init__(self, chunk_seconds: int = 3600): ...
-    def insert(self, ts: int, series: str, value: float) -> None: ...
-    def compress(self, before_ts: int) -> int: ...
-    def query(self, series: str, start: int, end: int) -> list[tuple[int, float]]: ...
-    def downsample(self, series: str, start: int, end: int, width: int) -> list[tuple]: ...
-    def drop_before(self, ts: int) -> int: ...
-    def size_bytes(self) -> int: ...
-    def chunk_info(self) -> list[dict]: ...
+def item_similarity(interactions, a, b) -> float: ...
+def recommend(interactions, user, n: int = 5) -> list[str]: ...
 ```
 
 Keep these names and signatures. Explain any representation choices in your `results.md`.
@@ -136,34 +126,35 @@ linear model of their positions in sorted order:
   stored keys `k` with `lo <= k < hi` in ascending order, from both. `len()` counts both.
 - An empty key list is allowed: every lookup misses until keys are inserted.
 
-## Part C — A compressed time-series store
+## Part C — A simple recommender
 
-- Rows are `(ts, series, value)`: `ts` an integer number of seconds (at least 0), `series` a
-  short string, `value` a float with at most 3 decimal places. Chunk `c` holds every row with
-  `c * chunk_seconds <= ts < (c + 1) * chunk_seconds`.
-- `insert` accepts rows in any order. Inserting a `(ts, series)` pair that already exists
-  replaces its value.
-- `compress(before_ts)` compresses every chunk that ends at or before `before_ts`, and returns
-  how many it compressed. A compressed chunk stores each series as **`bytes`** objects only,
-  sorted by time: timestamps encoded as delta-of-delta (or better) and values as
-  scaled-integer deltas (or better), in a variable-length integer encoding. `size_bytes()`
-  returns the total length of all compressed `bytes` plus 24 bytes for each uncompressed row.
-  On regular data (one reading every 10 s, values with one decimal place), compression must
-  reduce `size_bytes()` at least 10 times.
-- A late `insert` into a compressed chunk must work: decompress that chunk (or the affected
-  series), add the row, and compress it again.
-- `query(series, start, end)` returns the series' `(ts, value)` pairs with
-  `start <= ts < end`, sorted by `ts`, with values exactly equal to those inserted. It must
-  only look at chunks that overlap `[start, end)`: set `last_chunks_scanned` to their count.
-- `downsample(series, start, end, width)` groups the same rows into buckets
-  `[b, b + width)` where `b` is a multiple of `width`, and returns
-  `(bucket_start, avg, min, max, count)` for every non-empty bucket in order, with `avg`
-  rounded to 3 decimals.
-- `drop_before(ts)` removes every chunk that ends at or before `ts` (whole chunks only) and
-  returns how many it removed.
-- `chunk_info()` returns one dict per chunk, ordered by start time:
-  `{"start": ..., "end": ..., "compressed": bool, "rows": int, "bytes": int}`, where `bytes`
-  is that chunk's share of `size_bytes()`.
+`interactions` is a list of `(user, item)` pairs: the user bought the item. A pair that appears
+twice counts once. Use only these two functions; no classes are needed.
+
+- `item_similarity(interactions, a, b)` returns the cosine similarity of the two items' sets of
+  buyers: `|buyers(a) & buyers(b)| / sqrt(|buyers(a)| * |buyers(b)|)`. It is `0.0` if either item
+  has no buyers, and `1.0` for an item with itself.
+- `recommend(interactions, user, n)` returns at most `n` items the user has **not** bought:
+  1. Score every other item `j` as the sum of `item_similarity(i, j)` over the items `i` the user
+     bought. Keep the items with a score above 0, highest score first; break ties by item name.
+  2. If that gives fewer than `n` items, fill the list with the most popular items the user has
+     not bought and that are not already in it (most buyers first, ties by item name). A user
+     with no purchases therefore gets the most popular items.
+
+### Part C questions
+
+Answer these in a section of `results.md` titled "Part C questions". Two to five sentences each.
+
+1. Using the example in `test_student.py`, compute `item_similarity` for `laptop` and `mouse` by
+   hand, showing the buyer sets, and check that your code gives the same number.
+2. Your recommender never suggests an item the user already bought. Name a kind of shop where
+   that rule is wrong, and say how you would change the code for it.
+3. What does your code recommend to a brand-new user, and can it ever recommend a brand-new item
+   that nobody has bought yet? Why?
+4. The product page reads recommendations on every visit. Where would you cache them using your
+   Part A cache, which key would you use, and when must a cached list be invalidated?
+5. The popular-items fallback shows everyone the same few products. What is this effect called,
+   and what is one way to reduce it?
 
 ## Required cases to reason about
 
@@ -177,8 +168,6 @@ linear model of their positions in sorted order:
    caching, and what happens when the product is created during the `negative_ttl`.
 5. Your learned index on sequential, uniform, and lognormal keys for two values of `eps`:
    segments, average `last_probes`, and how both compare with `log2(n)` for binary search.
-6. A day of readings from 20 series: size before and after `compress`, a one-hour query's
-   `last_chunks_scanned`, a late insert into a compressed chunk, and `drop_before`.
 
 ## Tests, benchmark, and submission
 
@@ -198,7 +187,7 @@ Then run the benchmark. It needs your finished `student.py`, takes under a minut
 Add at least five original tests in `test_extra.py`: one for an LRU eviction order in
 `SharedStore`, one with a loader that fails and then succeeds, one for a stale fill started on a
 different instance from the one that invalidates, one for a learned-index edge case of your
-choice, and one with late inserts into a compressed chunk followed by `drop_before`. Do not
+choice, and one where a `put` on one server is read from another server. Do not
 modify `test_student.py`.
 
 Submit these files:
@@ -206,7 +195,8 @@ Submit these files:
 - Your implementation in `student.py`.
 - Your original tests in `test_extra.py`.
 - `practice_dashboard.html` produced by the benchmark.
-- `results.md`: a table of the six required cases with observed outcomes; the benchmark's
-  numbers with a short interpretation of each table; the invariants your cache keeps (what can
-  never be stale, and for how long something can be); a comparison of your learned index with
-  the lab's B+tree; known simplifications; and brief evidence from your test runs.
+- `results.md`: a table of the five required cases with observed outcomes; the answers to the
+  Part C questions; the benchmark's numbers with a short interpretation of each table; the
+  invariants your cache keeps (what can never be stale, and for how long something can be); a
+  comparison of your learned index with the lab's B+tree; known simplifications; and brief
+  evidence from your test runs.

@@ -7,7 +7,7 @@ import threading
 import time
 import unittest
 
-from student import MISSING, LearnedIndex, SharedStore, TieredCache, TimeSeriesStore
+from student import MISSING, LearnedIndex, SharedStore, TieredCache, item_similarity, recommend
 
 
 class FakeClock:
@@ -270,67 +270,35 @@ class LearnedIndexTests(unittest.TestCase):
 
 
 # ===================================================================== Part C
-def readings(series=4, hours=6, step=10):
-    rng = random.Random(9)
-    temp = {f"s{i}": 20.0 + i for i in range(series)}
-    rows = []
-    for ts in range(0, hours * 3600, step):
-        for s in temp:
-            temp[s] = round(temp[s] + rng.choice((-0.1, 0.0, 0.1)), 1)
-            rows.append((ts, s, temp[s]))
-    return rows
+SALES = [
+    ("u1", "laptop"), ("u1", "mouse"), ("u1", "bag"),
+    ("u2", "laptop"), ("u2", "mouse"), ("u2", "mouse"),      # a repeated purchase counts once
+    ("u3", "laptop"), ("u3", "keyboard"),
+    ("u4", "phone"), ("u4", "case"),
+    ("u5", "phone"), ("u5", "case"), ("u5", "charger"),
+    ("u6", "mouse"),
+]
 
 
-class TimeSeriesTests(unittest.TestCase):
-    def setUp(self):
-        self.rows = readings()
-        self.store = TimeSeriesStore(3600)
-        for r in self.rows:
-            self.store.insert(*r)
+class RecommenderTests(unittest.TestCase):
+    def test_similarity(self):
+        self.assertAlmostEqual(item_similarity(SALES, "laptop", "mouse"), 2 / 3)
+        self.assertAlmostEqual(item_similarity(SALES, "laptop", "bag"), 1 / math.sqrt(3))
+        self.assertAlmostEqual(item_similarity(SALES, "phone", "case"), 1.0)
+        self.assertAlmostEqual(item_similarity(SALES, "case", "charger"), 1 / math.sqrt(2))
+        self.assertEqual(item_similarity(SALES, "laptop", "phone"), 0.0)
+        self.assertEqual(item_similarity(SALES, "laptop", "nothing"), 0.0)
+        self.assertAlmostEqual(item_similarity(SALES, "mouse", "mouse"), 1.0)
 
-    def expected(self, series, start, end):
-        return [(t, v) for t, s, v in self.rows if s == series and start <= t < end]
+    def test_recommend(self):
+        self.assertEqual(recommend(SALES, "u2", 5), ["bag", "keyboard", "case", "phone", "charger"])
+        self.assertEqual(recommend(SALES, "u4", 2), ["charger", "laptop"])
+        self.assertEqual(recommend(SALES, "u6", 3), ["laptop", "bag", "case"])   # filled with popular
 
-    def test_compression_and_exact_queries(self):
-        before = self.store.size_bytes()
-        self.assertEqual(before, 24 * len(self.rows))
-        self.assertEqual(self.store.compress(6 * 3600), 6)
-        self.assertEqual(self.store.compress(6 * 3600), 0)
-        self.assertLessEqual(self.store.size_bytes() * 10, before)
-        info = self.store.chunk_info()
-        self.assertEqual([c["start"] for c in info], [h * 3600 for h in range(6)])
-        self.assertTrue(all(c["compressed"] and c["rows"] == 1440 for c in info))
-        self.assertEqual(sum(c["bytes"] for c in info), self.store.size_bytes())
-        for start, end in ((0, 6 * 3600), (1234, 5678), (7200, 7210)):
-            self.assertEqual(self.store.query("s2", start, end), self.expected("s2", start, end))
-        self.store.query("s1", 3600, 7200)
-        self.assertEqual(self.store.last_chunks_scanned, 1)
-        self.store.query("s1", 3599, 7201)
-        self.assertEqual(self.store.last_chunks_scanned, 3)
-
-    def test_out_of_order_late_and_replacing_inserts(self):
-        store = TimeSeriesStore(100)
-        for ts in (50, 10, 30, 20):
-            store.insert(ts, "x", ts / 10)
-        store.compress(100)
-        store.insert(40, "x", 4.25)               # late row into a compressed chunk
-        store.insert(10, "x", -1.5)               # replaces an existing reading
-        store.insert(150, "x", 7.0)
-        self.assertEqual(store.query("x", 0, 1000),
-                         [(10, -1.5), (20, 2.0), (30, 3.0), (40, 4.25), (50, 5.0), (150, 7.0)])
-        self.assertTrue(store.chunk_info()[0]["compressed"])
-        self.assertEqual(store.query("missing", 0, 1000), [])
-
-    def test_downsample_and_retention(self):
-        rows = self.store.downsample("s0", 0, 3600, 600)
-        self.assertEqual(len(rows), 6)
-        values = [v for t, v in self.expected("s0", 0, 600)]
-        self.assertEqual(rows[0], (0, round(sum(values) / len(values), 3), min(values), max(values), 60))
-        self.store.compress(3 * 3600)
-        self.assertEqual(self.store.downsample("s0", 0, 3600, 600), rows)
-        self.assertEqual(self.store.drop_before(2 * 3600 + 1), 2)
-        self.assertEqual(self.store.query("s0", 0, 3 * 3600), self.expected("s0", 7200, 3 * 3600))
-        self.assertEqual(len(self.store.chunk_info()), 4)
+    def test_new_user_and_short_catalogue(self):
+        self.assertEqual(recommend(SALES, "newcomer", 3), ["laptop", "mouse", "case"])
+        self.assertEqual(recommend(SALES, "u1", 100), ["keyboard", "case", "phone", "charger"])
+        self.assertEqual(recommend([], "u1", 3), [])
 
 
 if __name__ == "__main__":

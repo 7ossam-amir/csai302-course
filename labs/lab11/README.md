@@ -327,7 +327,8 @@ To watch the cache from the server side, open a second terminal and run
 
 After class, complete [Practice 11](practice/README.md). Students build a two-tier cache with
 single-flight loading, negative caching, and version-checked fills; an error-bounded learned
-index that accepts inserts; and a compressed time-series store. A benchmark script runs their
+index that accepts inserts; and a small item-to-item recommender with short written questions. A
+benchmark script runs their
 code on fixed workloads and writes a dashboard of the results.
 
 ## Discussion
